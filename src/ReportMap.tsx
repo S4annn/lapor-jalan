@@ -1,7 +1,9 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import MapView, { Marker } from 'react-native-maps';
-import { CATEGORIES, Coord, Report } from './data';
+import { Coord, Report } from './data';
+import { Sign } from './Sign';
+import { Icon } from './icons';
 
 export type MapProps = {
   reports: Report[];
@@ -29,17 +31,16 @@ export default function ReportMap({ reports, center, zoom = 13, selectedId, onSe
       initialRegion={{ ...center, latitudeDelta: delta(zoom), longitudeDelta: delta(zoom) }}
       onPress={onPick ? e => onPick(e.nativeEvent.coordinate) : undefined}
       showsUserLocation={!!me}
+      toolbarEnabled={false}
     >
       {reports.map(r => (
-        <Marker key={r.id} coordinate={r.coord} onPress={() => onSelect?.(r.id)} tracksViewChanges={false}>
-          <View style={[s.pin, { backgroundColor: CATEGORIES[r.category].color }, selectedId === r.id && s.sel]}>
-            <Text style={s.icon}>{CATEGORIES[r.category].icon}</Text>
-          </View>
+        <Marker key={r.id + (selectedId === r.id ? 's' : '')} coordinate={r.coord} onPress={() => onSelect?.(r.id)} tracksViewChanges={false} anchor={{ x: .5, y: .5 }}>
+          <Sign r={r} selected={selectedId === r.id} />
         </Marker>
       ))}
       {pick && (
-        <Marker coordinate={pick} draggable onDragEnd={e => onPick?.(e.nativeEvent.coordinate)}>
-          <View style={[s.pin, s.pick]}><Text style={s.icon}>📍</Text></View>
+        <Marker coordinate={pick} draggable onDragEnd={e => onPick?.(e.nativeEvent.coordinate)} anchor={{ x: .5, y: 1 }}>
+          <View style={s.pick}><Icon name="pin" size={30} color="#ffc400" width={2.2} /></View>
         </Marker>
       )}
     </MapView>
@@ -47,8 +48,5 @@ export default function ReportMap({ reports, center, zoom = 13, selectedId, onSe
 }
 
 const s = StyleSheet.create({
-  pin: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: '#fff' },
-  sel: { transform: [{ scale: 1.25 }], borderColor: '#111827' },
-  pick: { backgroundColor: '#111827' },
-  icon: { fontSize: 16 },
+  pick: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#17181a', alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: '#fff' },
 });

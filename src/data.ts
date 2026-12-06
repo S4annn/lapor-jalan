@@ -22,22 +22,26 @@ export type Report = {
   mine: boolean;
 };
 
-export const CATEGORIES: Record<CategoryId, { label: string; icon: string; color: string }> = {
-  jalan: { label: 'Jalan rusak', icon: '🕳️', color: '#e8590c' },
-  lampu: { label: 'Lampu jalan mati', icon: '💡', color: '#e6a700' },
-  sampah: { label: 'Sampah liar', icon: '🗑️', color: '#5c7f1f' },
-  drainase: { label: 'Saluran tersumbat', icon: '🌊', color: '#1971c2' },
-  pohon: { label: 'Pohon tumbang', icon: '🌳', color: '#2b8a3e' },
-  rambu: { label: 'Rambu & lalu lintas', icon: '🚦', color: '#c2255c' },
-  lain: { label: 'Lainnya', icon: '⚠️', color: '#5f3dc4' },
+export const CATEGORIES: Record<CategoryId, { label: string; icon: CategoryId }> = {
+  jalan: { label: 'Jalan rusak', icon: 'jalan' },
+  lampu: { label: 'Lampu jalan mati', icon: 'lampu' },
+  sampah: { label: 'Sampah liar', icon: 'sampah' },
+  drainase: { label: 'Saluran tersumbat', icon: 'drainase' },
+  pohon: { label: 'Pohon tumbang', icon: 'pohon' },
+  rambu: { label: 'Rambu & lalu lintas', icon: 'rambu' },
+  lain: { label: 'Lainnya', icon: 'lain' },
 };
 
-export const STATUS: Record<Status, { label: string; color: string; bg: string }> = {
-  baru: { label: 'Menunggu verifikasi', color: '#9a6700', bg: '#fff4d6' },
-  diverifikasi: { label: 'Terverifikasi', color: '#1864ab', bg: '#e3effc' },
-  diproses: { label: 'Sedang diperbaiki', color: '#a61e4d', bg: '#fde8ef' },
-  selesai: { label: 'Selesai', color: '#2b8a3e', bg: '#e6f6ea' },
+export const STATUS: Record<Status, { label: string; color: string }> = {
+  baru: { label: 'Menunggu verifikasi', color: '#b88a00' },
+  diverifikasi: { label: 'Terverifikasi', color: '#2563c9' },
+  diproses: { label: 'Sedang diperbaiki', color: '#e0561b' },
+  selesai: { label: 'Selesai', color: '#1d8a4a' },
 };
+
+/** Warna penanda: kuning rambu peringatan, merah untuk yang berbahaya, abu-abu bila selesai. */
+export const signColor = (r: Pick<Report, 'severity' | 'status'>) => r.status === 'selesai' ? { bg: '#c9c5b9', fg: '#17181a' } : r.severity === 3 ? { bg: '#e5372a', fg: '#ffffff' } : { bg: '#ffc400', fg: '#17181a' };
+export const code = (r: Pick<Report, 'id'>) => 'LJ-' + r.id.slice(-5).toUpperCase();
 
 export const SEVERITY = { 1: 'Ringan', 2: 'Sedang', 3: 'Berbahaya' } as const;
 

@@ -6,7 +6,11 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "splash": { "image": "./assets/splash-icon.png", "resizeMode": "contain", "backgroundColor": "#f6f7f9" },
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#f6f7f9"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "id.sandyytp.laporjalan"
@@ -22,8 +26,20 @@
       "predictiveBackGestureEnabled": false
     },
     "plugins": [
-      ["expo-image-picker", { "cameraPermission": "Lapor Jalan memakai kamera untuk memotret masalah di jalan yang ingin kamu laporkan.", "photosPermission": "Lapor Jalan membuka galeri supaya kamu bisa memilih foto laporan." }],
-      ["expo-location", { "locationWhenInUsePermission": "Lapor Jalan memakai lokasimu untuk menandai titik laporan dan menampilkan laporan terdekat." }]
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Lapor Jalan memakai kamera untuk memotret masalah di jalan yang ingin kamu laporkan.",
+          "photosPermission": "Lapor Jalan membuka galeri supaya kamu bisa memilih foto laporan."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Lapor Jalan memakai lokasimu untuk menandai titik laporan dan menampilkan laporan terdekat."
+        }
+      ],
+      "expo-font"
     ],
     "web": {
       "favicon": "./assets/favicon.png",
