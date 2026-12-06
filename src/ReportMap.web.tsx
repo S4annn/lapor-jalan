@@ -15,6 +15,9 @@ function loadLeaflet(): Promise<any> {
     css.rel = 'stylesheet';
     css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
     document.head.appendChild(css);
+    const tone = document.createElement('style');
+    tone.textContent = '.leaflet-tile-pane{filter:grayscale(.75) sepia(.12) contrast(.92) brightness(1.04)}';
+    document.head.appendChild(tone);
     const js = document.createElement('script');
     js.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
     js.onload = () => res(window.L);
@@ -43,7 +46,7 @@ export default function ReportMap({ reports, center, zoom = 13, selectedId, onSe
     loadLeaflet().then(L => {
       if (!alive || !box.current || map.current) return;
       map.current = L.map(box.current, { zoomControl: false, attributionControl: true }).setView([center.latitude, center.longitude], zoom);
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap · © CARTO' }).addTo(map.current);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map.current);
       L.control.zoom({ position: 'bottomright' }).addTo(map.current);
       layer.current = L.layerGroup().addTo(map.current);
       map.current.on('click', (e: any) => cb.current.onPick?.({ latitude: e.latlng.lat, longitude: e.latlng.lng }));
