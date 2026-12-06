@@ -1,25 +1,38 @@
 {
   "expo": {
-    "name": "patungan",
-    "slug": "patungan",
+    "name": "Lapor Jalan",
+    "slug": "lapor-jalan",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "splash": { "image": "./assets/splash-icon.png", "resizeMode": "contain", "backgroundColor": "#f6f7f9" },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "id.sandyytp.laporjalan"
     },
     "android": {
+      "package": "id.sandyytp.laporjalan",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#f5b301",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
     },
+    "plugins": [
+      ["expo-image-picker", { "cameraPermission": "Lapor Jalan memakai kamera untuk memotret masalah di jalan yang ingin kamu laporkan.", "photosPermission": "Lapor Jalan membuka galeri supaya kamu bisa memilih foto laporan." }],
+      ["expo-location", { "locationWhenInUsePermission": "Lapor Jalan memakai lokasimu untuk menandai titik laporan dan menampilkan laporan terdekat." }]
+    ],
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "name": "Lapor Jalan",
+      "shortName": "Lapor Jalan",
+      "themeColor": "#f5b301",
+      "backgroundColor": "#f6f7f9",
+      "lang": "id",
+      "description": "Laporkan jalan rusak, lampu mati, dan sampah liar di sekitarmu."
     }
   }
 }
