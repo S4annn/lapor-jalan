@@ -49,14 +49,18 @@ npx expo export -p web   # hasil di folder dist/
 
 | Metode | Alamat | Fungsi |
 |---|---|---|
-| GET | `/api/reports?device=ID` | Daftar laporan (beserta status dukungan perangkat) |
-| POST | `/api/reports` | Buat laporan (judul, kategori, lokasi, foto base64) |
-| POST | `/api/reports/:id/vote` | Dukung atau batalkan dukungan |
-| DELETE | `/api/reports/:id?device=ID` | Hapus laporan milik sendiri |
+| POST | `/api/auth/register` | Daftar akun (nama, email, kata sandi) dan langsung masuk |
+| POST | `/api/auth/login` | Masuk, mengembalikan token sesi |
+| GET / PATCH / DELETE | `/api/auth/me` | Lihat profil, ubah nama, atau hapus akun beserta laporannya |
+| POST | `/api/auth/logout` | Keluar dan mencabut token |
+| GET | `/api/reports` | Daftar laporan (beserta status dukungan pengguna yang masuk) |
+| POST | `/api/reports` | Buat laporan (perlu masuk) |
+| POST | `/api/reports/:id/vote` | Dukung atau batalkan dukungan (perlu masuk) |
+| DELETE | `/api/reports/:id` | Hapus laporan milik sendiri |
 | GET | `/api/photo/:id` | Foto laporan |
 | PATCH | `/api/reports/:id` | **Admin:** ubah status atau sembunyikan laporan |
 
-Pengamanan dasar: validasi isi, lokasi harus di Indonesia, batas 15 laporan per perangkat per hari, dan ukuran foto maksimal 3,5 MB.
+Akun memakai token `Authorization: Bearer`. Kata sandi disimpan sebagai hash **scrypt** dengan salt acak, token sesi disimpan sebagai hash SHA-256 dan berlaku 30 hari. Pengamanan lain: batas 8 percobaan masuk gagal per jam, batas pendaftaran per jaringan, 15 laporan per akun per hari, lokasi harus di Indonesia, dan ukuran foto maksimal 3,5 MB. Laporan publik hanya menampilkan nama depan pelapor.
 
 ### Moderasi (admin)
 

@@ -12,4 +12,4 @@ export default async (req: Request, context: Context) => {
   }
 };
 
-export const config: Config = { path: ['/api/reports', '/api/reports/*', '/api/photo/*'] };
+export const config: Config = { path: ['/api/reports', '/api/reports/*', '/api/photo/*', '/api/auth/*'] };

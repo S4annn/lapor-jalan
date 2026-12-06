@@ -17,10 +17,12 @@ export type Report = {
   createdAt: string;
   status: Status;
   history: { status: Status; at: string; note: string }[];
+  author: string;
   votes: number;
   voted: boolean;
   mine: boolean;
 };
+export type User = { id: string; name: string; email: string; createdAt: string };
 
 export const CATEGORIES: Record<CategoryId, { label: string; icon: CategoryId }> = {
   jalan: { label: 'Jalan rusak', icon: 'jalan' },
@@ -67,22 +69,33 @@ export function timeAgo(iso: string) {
 export const API = Platform.OS === 'web' ? '' : 'https://lapor-jalan.netlify.app';
 export const photoUrl = (r: Report) => (r.hasPhoto ? `${API}/api/photo/${r.id}` : undefined);
 
-let deviceId: string | null = null;
-export async function getDevice() {
-  if (deviceId) return deviceId;
-  try { deviceId = await AsyncStorage.getItem('laporjalan:device'); } catch {}
-  if (!deviceId) { deviceId = 'd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); try { await AsyncStorage.setItem('laporjalan:device', deviceId); } catch {} }
-  return deviceId;
+let token: string | null = null;
+let user: User | null = null;
+export async function loadSession(): Promise<User | null> {
+  try { token = await AsyncStorage.getItem('laporjalan:token'); const u = await AsyncStorage.getItem('laporjalan:user'); user = u ? JSON.parse(u) : null; } catch {}
+  if (!token) { user = null; return null; }
+  try { user = (await call<{ user: User }>('/api/auth/me')).user; await AsyncStorage.setItem('laporjalan:user', JSON.stringify(user)); }
+  catch (e: any) { if (e.status === 401) await clearSession(); }
+  return user;
 }
+async function saveSession(t: string, u: User) { token = t; user = u; try { await AsyncStorage.multiSet([['laporjalan:token', t], ['laporjalan:user', JSON.stringify(u)]]); } catch {} }
+async function clearSession() { token = null; user = null; try { await AsyncStorage.multiRemove(['laporjalan:token', 'laporjalan:user']); } catch {} }
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(API + path, { ...init, headers: { 'content-type': 'application/json', ...(init?.headers || {}) } });
+  let res: Response;
+  try { res = await fetch(API + path, { ...init, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}), ...(init?.headers || {}) } }); }
+  catch { throw Object.assign(new Error('Tidak bisa terhubung ke server. Periksa koneksi internetmu.'), { status: 0 }); }
   let data: any = null; try { data = await res.json(); } catch {}
-  if (!res.ok) throw new Error(data?.error || 'Tidak bisa terhubung ke server');
+  if (!res.ok) throw Object.assign(new Error(data?.error || 'Tidak bisa terhubung ke server'), { status: res.status });
   return data as T;
 }
+export async function register(name: string, email: string, password: string) { const d = await call<{ token: string; user: User }>('/api/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password }) }); await saveSession(d.token, d.user); return d.user; }
+export async function login(email: string, password: string) { const d = await call<{ token: string; user: User }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }); await saveSession(d.token, d.user); return d.user; }
+export async function logout() { try { await call('/api/auth/logout', { method: 'POST' }); } catch {} await clearSession(); }
+export async function deleteAccount() { await call('/api/auth/me', { method: 'DELETE' }); await clearSession(); }
+export async function updateName(name: string) { const d = await call<{ user: User }>('/api/auth/me', { method: 'PATCH', body: JSON.stringify({ name }) }); user = d.user; try { await AsyncStorage.setItem('laporjalan:user', JSON.stringify(d.user)); } catch {} return d.user; }
+
 export async function fetchReports(): Promise<Report[]> {
-  const d = await getDevice();
-  const { reports } = await call<{ reports: Report[] }>(`/api/reports?device=${d}`);
+  const { reports } = await call<{ reports: Report[] }>('/api/reports');
   try { await AsyncStorage.setItem('laporjalan:cache', JSON.stringify(reports)); } catch {}
   return reports;
 }
@@ -91,14 +104,11 @@ export async function cachedReports(): Promise<Report[] | null> {
 }
 export type NewReport = Pick<Report, 'title' | 'desc' | 'category' | 'severity' | 'coord' | 'address'> & { photo?: string };
 export async function createReport(r: NewReport): Promise<Report> {
-  const device = await getDevice();
-  return (await call<{ report: Report }>('/api/reports', { method: 'POST', body: JSON.stringify({ ...r, device }) })).report;
+  return (await call<{ report: Report }>('/api/reports', { method: 'POST', body: JSON.stringify(r) })).report;
 }
 export async function toggleVote(id: string): Promise<Report> {
-  const device = await getDevice();
-  return (await call<{ report: Report }>(`/api/reports/${id}/vote`, { method: 'POST', body: JSON.stringify({ device }) })).report;
+  return (await call<{ report: Report }>(`/api/reports/${id}/vote`, { method: 'POST', body: '{}' })).report;
 }
 export async function deleteReport(id: string) {
-  const device = await getDevice();
-  await call(`/api/reports/${id}?device=${device}`, { method: 'DELETE' });
+  await call(`/api/reports/${id}`, { method: 'DELETE' });
 }

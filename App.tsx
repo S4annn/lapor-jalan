@@ -14,7 +14,7 @@ import { BarlowCondensed_800ExtraBold } from '@expo-google-fonts/barlow-condense
 import ReportMap from './src/ReportMap';
 import { Sign } from './src/Sign';
 import { Icon, IconName } from './src/icons';
-import { cachedReports, CATEGORIES, CategoryId, code, Coord, createReport, deleteReport, distanceKm, fetchReports, fmtDist, NewReport, photoUrl, Report, SEVERITY, STATUS, Status, timeAgo, toggleVote, YOGYA } from './src/data';
+import { cachedReports, CATEGORIES, CategoryId, code, Coord, createReport, deleteReport, distanceKm, fetchReports, fmtDist, deleteAccount, loadSession, login, logout, NewReport, photoUrl, register, Report, SEVERITY, STATUS, Status, timeAgo, toggleVote, updateName, User, YOGYA } from './src/data';
 
 /* Aspal, marka jalan kuning, dan kertas laporan. */
 const C = { asphalt: '#17181a', asphalt2: '#26272a', ink: '#17181a', txt: '#3d3a33', mute: '#77736a', line: '#dcd7ca', paper: '#f2efe6', card: '#fbfaf6', yellow: '#ffc400', red: '#e5372a', grey: '#9a968b' };
@@ -53,16 +53,22 @@ function Main() {
   const [composing, setComposing] = React.useState(false);
   const [me, setMe] = React.useState<Coord | null>(null);
   const [toast, setToast] = React.useState('');
+  const [user, _setUser] = React.useState<User | null>(null);
+  const userRef = React.useRef<User | null>(null);
+  const pendingVote = React.useRef<string | null>(null);
+  const setUser = (u: User | null) => { userRef.current = u; _setUser(u); };
+  const [auth, setAuth] = React.useState<{ reason: string; then?: () => void } | null>(null);
 
   React.useEffect(() => {
-    cachedReports().then(c => { if (c) { setReports(c); setReady(true); } refresh().finally(() => setReady(true)); });
+    cachedReports().then(c => { if (c) setReports(c); });
+    loadSession().then(u => { setUser(u); return refresh(); }).finally(() => setReady(true));
     locate(false);
     const sub = AppState.addEventListener('change', s => { if (s === 'active') refresh(); });
     return () => sub.remove();
   }, []);
-  async function refresh() {
+  async function refresh(): Promise<Report[] | undefined> {
     setLoading(true);
-    try { setReports(await fetchReports()); setOffline(false); }
+    try { const rs = await fetchReports(); setReports(rs); setOffline(false); return rs; }
     catch { setOffline(true); }
     finally { setLoading(false); }
   }
@@ -81,9 +87,16 @@ function Main() {
     } catch { return null; }
   }
   const flash = (m: string, ms = 2800) => { setToast(m); setTimeout(() => setToast(''), ms); };
+  /** Jalankan aksi yang butuh akun; kalau belum masuk, tampilkan layar masuk dulu. */
+  const withUser = (reason: string, fn: () => void) => { if (userRef.current) fn(); else setAuth({ reason, then: fn }); };
+  const startReport = () => withUser('Masuk untuk mengirim laporan. Akun membantu petugas menindaklanjuti dan mencegah laporan palsu.', () => setComposing(true));
+  async function onAuthed(u: User) { const then = auth?.then; setUser(u); setAuth(null); flash(`Halo, ${u.name.split(' ')[0]}!`); const fresh = await refresh(); if (pendingVote.current) { const id = pendingVote.current; pendingVote.current = null; vote(id, fresh); } else then?.(); }
+  async function signOut() { await logout(); setUser(null); setDetail(null); await refresh(); flash('Kamu sudah keluar.'); }
   const patch = (r: Report) => setReports(rs => rs.map(x => x.id === r.id ? r : x));
-  async function vote(id: string) {
-    const cur = reports.find(r => r.id === id); if (!cur) return;
+  async function vote(id: string, fresh?: Report[]) {
+    if (!userRef.current) { setAuth({ reason: 'Masuk untuk mendukung laporan ini. Satu akun satu dukungan, supaya jumlahnya jujur.', then: undefined }); pendingVote.current = id; return; }
+    const cur = (fresh || reports).find(r => r.id === id); if (!cur) return;
+    if (fresh && cur.voted) return;
     patch({ ...cur, voted: !cur.voted, votes: cur.votes + (cur.voted ? -1 : 1) });
     if (!cur.voted) { if (Platform.OS !== 'web') Vibration.vibrate(30); flash('Dukunganmu tercatat. Laporan ini makin diprioritaskan.'); }
     try { patch(await toggleVote(id)); } catch (e: any) { patch(cur); flash(e.message || 'Gagal menyimpan dukungan'); }
@@ -105,22 +118,23 @@ function Main() {
     <View style={[st.fill, { backgroundColor: C.paper }, Platform.OS === 'web' && st.webFrame]}>
       <StatusBar style={tab === 'peta' ? 'dark' : 'dark'} />
       <View style={st.fill}>
-        {tab === 'peta' && <MapTab reports={reports} loading={loading} offline={offline} onNew={() => setComposing(true)} me={me} origin={origin} onOpen={setDetail} onLocate={() => locate(true).then(c => !c && flash('Izin lokasi ditolak. Peta memakai pusat Kota Yogyakarta.'))} inset={inset.top} />}
+        {tab === 'peta' && <MapTab reports={reports} loading={loading} offline={offline} onNew={startReport} me={me} origin={origin} onOpen={setDetail} onLocate={() => locate(true).then(c => !c && flash('Izin lokasi ditolak. Peta memakai pusat Kota Yogyakarta.'))} inset={inset.top} />}
         {tab === 'daftar' && <ListTab reports={reports} origin={origin} loading={loading} onRefresh={refresh} onOpen={setDetail} onVote={vote} inset={inset.top} />}
-        {tab === 'saya' && <MineTab reports={reports} onOpen={setDetail} onNew={() => setComposing(true)} inset={inset.top} />}
+        {tab === 'saya' && <MineTab reports={reports} user={user} onOpen={setDetail} onNew={startReport} onAuth={() => setAuth({ reason: '' })} onLogout={signOut} onUser={setUser} flash={flash} inset={inset.top} />}
         {tab === 'info' && <InfoTab inset={inset.top} />}
       </View>
       <View style={[st.tabbar, { paddingBottom: Math.max(inset.bottom, 8) }]}>
         <View style={st.tabDash}><Dashes h={2} len={16} gap={12} color="#3a3b3f" /></View>
         <TabBtn label="Peta" icon="peta" on={tab === 'peta'} onPress={() => setTab('peta')} />
         <TabBtn label="Laporan" icon="daftar" on={tab === 'daftar'} onPress={() => setTab('daftar')} />
-        <Pressable accessibilityRole="button" accessibilityLabel="Buat laporan baru" onPress={() => setComposing(true)} style={({ pressed }) => [st.fabWrap, pressed && { transform: [{ scale: .92 }] }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Buat laporan baru" onPress={startReport} style={({ pressed }) => [st.fabWrap, pressed && { transform: [{ scale: .92 }] }]}>
           <View style={st.fab} /><View style={{ zIndex: 2 }}><Icon name="plus" size={28} color={C.asphalt} width={2.8} /></View>
         </Pressable>
         <TabBtn label="Saya" icon="saya" on={tab === 'saya'} onPress={() => setTab('saya')} />
         <TabBtn label="Info" icon="info" on={tab === 'info'} onPress={() => setTab('info')} />
       </View>
       {sel && <Detail r={sel} origin={origin} onVote={() => vote(sel.id)} onDelete={() => remove(sel.id)} onClose={() => setDetail(null)} inset={inset} />}
+      {auth && <AuthSheet reason={auth.reason} onDone={onAuthed} onClose={() => { pendingVote.current = null; setAuth(null); }} inset={inset} />}
       {composing && <Compose me={me} locate={locate} onCancel={() => setComposing(false)} onSubmit={submit} inset={inset} />}
       {!!toast && <View pointerEvents="none" style={[st.toast, { bottom: 92 + inset.bottom }]}><View style={st.toastBar} /><Text style={st.toastT}>{toast}</Text></View>}
     </View>
@@ -276,22 +290,119 @@ function Empty({ title, text, action, onAction }: { title: string; text: string;
 }
 
 /* ---------------- Saya ---------------- */
-function MineTab({ reports, onOpen, onNew, inset }: { reports: Report[]; onOpen: (id: string) => void; onNew: () => void; inset: number }) {
-  const mine = reports.filter(r => r.mine), sup = reports.filter(r => r.voted && !r.mine);
-  const done = reports.filter(r => r.status === 'selesai').length;
-  return (
+function MineTab({ reports, user, onOpen, onNew, onAuth, onLogout, onUser, flash, inset }: { reports: Report[]; user: User | null; onOpen: (id: string) => void; onNew: () => void; onAuth: () => void; onLogout: () => void; onUser: (u: User) => void; flash: (m: string) => void; inset: number }) {
+  const [editing, setEditing] = React.useState(false);
+  const [name, setName] = React.useState(user?.name || '');
+  if (!user) return (
     <ScrollView style={st.fill} contentContainerStyle={{ paddingBottom: 30 }}>
-      <Header inset={inset} kicker="Aktivitasku" title="Laporan dan dukunganmu" />
+      <Header inset={inset} kicker="Akun" title="Masuk untuk mulai melapor" sub="Siapa pun bisa melihat peta. Akun dibutuhkan untuk mengirim laporan, mendukung laporan warga lain, dan memantau perkembangannya." />
+      <View style={[st.pad, { gap: 12, marginTop: 22 }]}>
+        {([['kamera', 'Kirim laporan dengan foto dan lokasi'], ['dukung', 'Dukung laporan supaya cepat ditangani'], ['daftar', 'Pantau status semua laporanmu']] as [IconName, string][]).map(([i, t]) => (
+          <View key={t} style={st.perk}><View style={st.perkI}><Icon name={i} size={20} color={C.yellow} /></View><Text style={[st.cardT, { flex: 1 }]}>{t}</Text></View>))}
+        <Pressable onPress={onAuth} style={[st.btn, { marginTop: 10 }]}><Text style={st.btnT}>MASUK ATAU DAFTAR</Text></Pressable>
+      </View>
+    </ScrollView>
+  );
+  const mine = reports.filter(r => r.mine), sup = reports.filter(r => r.voted && !r.mine);
+  const done = mine.filter(r => r.status === 'selesai').length;
+  const initials = user.name.split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase()).join('');
+  async function saveName() {
+    try { onUser(await updateName(name.trim())); setEditing(false); flash('Nama diperbarui.'); } catch (e: any) { flash(e.message); }
+  }
+  return (
+    <ScrollView style={st.fill} contentContainerStyle={{ paddingBottom: 30 }} keyboardShouldPersistTaps="handled">
+      <View style={[st.head, { paddingTop: inset + 18 }]}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <View style={st.avatar}><Text style={st.avatarT}>{initials}</Text></View>
+          <View style={{ flex: 1 }}>
+            {editing ? (
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <TextInput value={name} onChangeText={setName} autoFocus maxLength={40} style={st.nameIn} accessibilityLabel="Nama" onSubmitEditing={saveName} />
+                <Pressable onPress={saveName} style={st.miniBtn} accessibilityLabel="Simpan nama"><Icon name="cek" size={18} color={C.asphalt} width={2.6} /></Pressable>
+              </View>
+            ) : (
+              <Pressable onPress={() => { setName(user.name); setEditing(true); }} accessibilityLabel="Ubah nama"><Text style={[st.h1, { color: '#fff', fontSize: 28 }]} numberOfLines={1}>{user.name}</Text></Pressable>
+            )}
+            <Text style={st.headSub} numberOfLines={1}>{user.email}</Text>
+          </View>
+        </View>
+        <Text style={[st.kicker, { marginTop: 14, color: '#a8a498' }]}>WARGA PELAPOR SEJAK {new Date(user.createdAt).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }).toUpperCase()}</Text>
+        <View style={{ marginTop: 18, marginHorizontal: -16 }}><Dashes /></View>
+      </View>
       <View style={st.pad}>
         <View style={st.stats}>
-          <Stat n={mine.length} l="Laporanku" dark /><Stat n={sup.length} l="Kudukung" /><Stat n={done} l="Selesai di kota" />
+          <Stat n={mine.length} l="Laporanku" dark /><Stat n={sup.length} l="Kudukung" /><Stat n={done} l="Sudah selesai" />
         </View>
         <Label style={{ marginTop: 26 }}>Laporanku</Label>
         {mine.length ? mine.map(r => <Row key={r.id} r={r} onOpen={onOpen} />) : <Empty title="Belum ada laporan" text="Lihat jalan rusak atau lampu mati? Foto dan laporkan dalam satu menit." action="Buat laporan pertama" onAction={onNew} />}
         <Label style={{ marginTop: 26 }}>Yang kudukung</Label>
         {sup.length ? sup.map(r => <Row key={r.id} r={r} onOpen={onOpen} />) : <Text style={[st.body, { color: C.mute }]}>Tekan tombol panah pada laporan warga lain untuk mendukungnya.</Text>}
+        <Pressable onPress={onLogout} style={[st.btn, st.btnGhost, { marginTop: 30 }]}><Text style={[st.btnT, { fontSize: 16 }]}>KELUAR</Text></Pressable>
+        <Pressable onPress={() => { const run = () => deleteAccount().then(onLogout).catch((e: any) => flash(e.message)); if (Platform.OS === 'web') { if ((globalThis as any).confirm?.('Hapus akun beserta semua laporanmu? Tindakan ini tidak bisa dibatalkan.')) run(); } else Alert.alert('Hapus akun?', 'Akun dan semua laporanmu akan dihapus permanen.', [{ text: 'Batal', style: 'cancel' }, { text: 'Hapus', style: 'destructive', onPress: run }]); }} style={{ alignSelf: 'center', marginTop: 16, padding: 6 }}><Text style={[st.meta, { color: C.red, fontFamily: F.s }]}>Hapus akun</Text></Pressable>
       </View>
     </ScrollView>
+  );
+}
+
+/* ---------------- Masuk / daftar ---------------- */
+function AuthSheet({ reason, onDone, onClose, inset }: { reason: string; onDone: (u: User) => void; onClose: () => void; inset: { top: number; bottom: number } }) {
+  const [mode, setMode] = React.useState<'masuk' | 'daftar'>('masuk');
+  const [name, setName] = React.useState('');
+  const [email, setEmail] = React.useState('');
+  const [pw, setPw] = React.useState('');
+  const [show, setShow] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const reg = mode === 'daftar';
+  const ok = (!reg || name.trim().length >= 2) && /\S+@\S+\.\S+/.test(email) && pw.length >= (reg ? 8 : 1) && !busy;
+  async function go() {
+    if (!ok) return; setBusy(true); setError('');
+    try { onDone(reg ? await register(name.trim(), email.trim(), pw) : await login(email.trim(), pw)); }
+    catch (e: any) { setError(e.message); if (e.status === 409) setMode('masuk'); }
+    finally { setBusy(false); }
+  }
+  return (
+    <View style={[st.sheet, { backgroundColor: C.asphalt, zIndex: 40 }]}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={st.fill}>
+        <ScrollView contentContainerStyle={{ paddingTop: inset.top + 12, paddingBottom: inset.bottom + 30 }} keyboardShouldPersistTaps="handled">
+          <View style={[st.pad, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
+            <Logo size={26} />
+            <Pressable onPress={onClose} style={st.locBtn} accessibilityLabel="Tutup"><Icon name="tutup" size={20} color="#b9b5aa" /></Pressable>
+          </View>
+          <View style={[st.pad, { marginTop: 22 }]}>
+            <Text style={st.kicker}>{reg ? 'DAFTAR AKUN BARU' : 'MASUK KE AKUNMU'}</Text>
+            <Text style={[st.h1, { color: '#fff', fontSize: 38, lineHeight: 39, marginTop: 6 }]}>{reg ? 'Gabung jadi warga pelapor' : 'Selamat datang kembali'}</Text>
+            {!!reason && <Text style={[st.headSub, { marginTop: 10 }]}>{reason}</Text>}
+          </View>
+          <View style={{ marginVertical: 22 }}><Dashes /></View>
+          <View style={[st.pad, { gap: 12 }]}>
+            <View style={st.seg2}>{(['masuk', 'daftar'] as const).map(m => (
+              <Pressable key={m} onPress={() => { setMode(m); setError(''); }} style={[st.seg2B, mode === m && { backgroundColor: C.yellow }]} accessibilityRole="tab" accessibilityState={{ selected: mode === m }}>
+                <Text style={[st.seg2T, mode === m && { color: C.asphalt }]}>{m === 'masuk' ? 'MASUK' : 'DAFTAR'}</Text></Pressable>))}</View>
+            {reg && <Field label="Nama lengkap" value={name} onChange={setName} placeholder="Nama yang tampil di laporanmu" autoComplete="name" />}
+            <Field label="Email" value={email} onChange={setEmail} placeholder="nama@email.com" keyboard="email-address" autoComplete="email" />
+            <View>
+              <Field label="Kata sandi" value={pw} onChange={setPw} placeholder={reg ? 'Minimal 8 karakter' : 'Kata sandimu'} secure={!show} autoComplete={reg ? 'new-password' : 'current-password'} onSubmit={go} />
+              <Pressable onPress={() => setShow(!show)} style={st.showPw} hitSlop={8}><Text style={st.showPwT}>{show ? 'SEMBUNYIKAN' : 'LIHAT'}</Text></Pressable>
+            </View>
+            {!!error && <View style={st.authErr}><Text style={[st.body, { color: '#fff' }]}>{error}</Text></View>}
+            <Pressable onPress={go} disabled={!ok} accessibilityRole="button" accessibilityLabel={reg ? 'Buat akun' : 'Masuk'} style={[st.btn, { marginTop: 6 }, !ok && { opacity: .45 }]}>{busy ? <ActivityIndicator color={C.asphalt} /> : <Text style={st.btnT}>{reg ? 'BUAT AKUN' : 'MASUK'}</Text>}</Pressable>
+            <Pressable onPress={() => { setMode(reg ? 'masuk' : 'daftar'); setError(''); }} style={{ alignItems: 'center', paddingVertical: 8 }}>
+              <Text style={[st.body, { color: '#b9b5aa' }]}>{reg ? 'Sudah punya akun? ' : 'Belum punya akun? '}<Text style={{ color: C.yellow, fontFamily: F.s }}>{reg ? 'Masuk' : 'Daftar gratis'}</Text></Text>
+            </Pressable>
+            <Text style={[st.meta, { color: '#77736a', textAlign: 'center' }]}>Kata sandi disimpan dalam bentuk hash dan tidak bisa dibaca siapa pun. Hanya nama depanmu yang tampil di laporan publik.</Text>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+function Field({ label, value, onChange, placeholder, secure, keyboard, autoComplete, onSubmit }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; secure?: boolean; keyboard?: 'email-address'; autoComplete?: any; onSubmit?: () => void }) {
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={st.fieldL}>{label.toUpperCase()}</Text>
+      <TextInput value={value} onChangeText={onChange} placeholder={placeholder} placeholderTextColor="#6b6860" secureTextEntry={secure} keyboardType={keyboard} autoCapitalize={keyboard || secure !== undefined ? 'none' : 'words'} autoCorrect={false} autoComplete={autoComplete} onSubmitEditing={onSubmit} style={st.field} accessibilityLabel={label} />
+    </View>
   );
 }
 const Stat = ({ n, l, dark }: { n: number; l: string; dark?: boolean }) => <View style={[st.stat, dark && { backgroundColor: C.asphalt, borderColor: C.asphalt }]}><Text style={[st.statN, dark && { color: C.yellow }]}>{n}</Text><Text style={[st.statL, dark && { color: '#b9b5aa' }]}>{l.toUpperCase()}</Text></View>;
@@ -345,7 +456,8 @@ function Detail({ r, origin, onVote, onDelete, onClose, inset }: { r: Report; or
           </View>
           <Text style={st.h1}>{r.title}</Text>
           <StatusTag s={r.status} />
-          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-start', marginTop: 4 }}><Icon name="pin" size={18} color={C.mute} /><Text style={[st.body, { flex: 1, color: C.mute }]}>{r.address} · {fmtDist(distanceKm(origin, r.coord))} dari lokasimu</Text></View>
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 4 }}><Icon name="saya" size={18} color={C.mute} /><Text style={[st.body, { color: C.mute }]}>Dilaporkan oleh <Text style={{ color: C.ink, fontFamily: F.s }}>{r.mine ? 'kamu' : r.author}</Text></Text></View>
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-start' }}><Icon name="pin" size={18} color={C.mute} /><Text style={[st.body, { flex: 1, color: C.mute }]}>{r.address} · {fmtDist(distanceKm(origin, r.coord))} dari lokasimu</Text></View>
           <Text style={st.body}>{r.desc}</Text>
           <View style={st.facts}>
             <Fact k="Tingkat bahaya" v={SEVERITY[r.severity]} danger={r.severity === 3} />
@@ -552,6 +664,17 @@ const st = StyleSheet.create({
   pickMap: { height: 200, borderRadius: 10, overflow: 'hidden', backgroundColor: '#e8e4da', borderWidth: 1.5, borderColor: C.ink },
   input: { backgroundColor: C.card, borderWidth: 1.5, borderColor: C.line, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15.5, color: C.ink, marginTop: 10, fontFamily: F.m },
   sevB: { flex: 1, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.card, borderRadius: 10, paddingVertical: 12, alignItems: 'center' }, sevT: { fontFamily: F.h, fontSize: 15, letterSpacing: .8, color: C.ink },
+  btnGhost: { backgroundColor: 'transparent', borderColor: C.ink },
+  perk: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 10, padding: 12, borderWidth: 1, borderColor: C.line },
+  perkI: { width: 40, height: 40, borderRadius: 8, backgroundColor: C.asphalt, alignItems: 'center', justifyContent: 'center' },
+  avatar: { width: 60, height: 60, borderRadius: 10, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' }, avatarT: { fontFamily: F.h, fontSize: 26, color: C.asphalt },
+  nameIn: { flex: 1, fontFamily: F.h, fontSize: 24, color: '#fff', borderBottomWidth: 2, borderBottomColor: C.yellow, paddingVertical: 2 },
+  miniBtn: { width: 38, height: 38, borderRadius: 8, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
+  seg2: { flexDirection: 'row', backgroundColor: C.asphalt2, borderRadius: 10, padding: 4 }, seg2B: { flex: 1, paddingVertical: 10, borderRadius: 7, alignItems: 'center' }, seg2T: { fontFamily: F.h, fontSize: 16, letterSpacing: 1, color: '#a8a498' },
+  fieldL: { fontFamily: F.hb, fontSize: 13, letterSpacing: 1, color: '#a8a498' },
+  field: { backgroundColor: C.asphalt2, borderWidth: 1.5, borderColor: '#3a3b3f', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 13, fontSize: 16, color: '#fff', fontFamily: F.m, ...(Platform.OS === 'web' ? { outlineColor: C.yellow } as object : {}) },
+  showPw: { position: 'absolute', right: 12, bottom: 14 }, showPwT: { fontFamily: F.hb, fontSize: 13, letterSpacing: 1, color: C.yellow },
+  authErr: { backgroundColor: '#5b1a14', borderLeftWidth: 5, borderLeftColor: C.red, borderRadius: 8, padding: 12 },
   infoStep: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 12 },
   note: { backgroundColor: C.card, borderRadius: 10, padding: 16, borderLeftWidth: 6, borderLeftColor: C.red, gap: 6 }, noteH: { fontFamily: F.h, fontSize: 15, letterSpacing: 1.2, color: C.red },
   toast: { position: 'absolute', left: 16, right: 16, backgroundColor: C.asphalt, borderRadius: 10, paddingVertical: 13, paddingHorizontal: 16, paddingLeft: 22, zIndex: 50, overflow: 'hidden' }, toastBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 6, backgroundColor: C.yellow }, toastT: { fontFamily: F.m, color: '#fff', fontSize: 14.5, lineHeight: 20 },
