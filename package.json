@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
+    "@netlify/blobs": "^11.1.12",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~58.1.1",
     "expo-image-picker": "~58.0.10",
@@ -16,6 +17,7 @@
     "react-native-web": "~0.21.4"
   },
   "devDependencies": {
+    "@netlify/functions": "^6.1.2",
     "@types/react": "~19.3.0",
     "typescript": "~6.0.3"
   },

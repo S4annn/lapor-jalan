@@ -1,11 +1,11 @@
 import React from 'react';
-import { ActivityIndicator, Alert, Animated, BackHandler, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, Vibration, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Image, KeyboardAvoidingView, Linking, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, Vibration, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import ReportMap from './src/ReportMap';
-import { CATEGORIES, CategoryId, Coord, distanceKm, fmtDist, load, Report, save, seedReports, SEVERITY, STATUS, Status, timeAgo, YOGYA } from './src/data';
+import { cachedReports, CATEGORIES, CategoryId, Coord, createReport, deleteReport, distanceKm, fetchReports, fmtDist, NewReport, photoUrl, Report, SEVERITY, STATUS, Status, timeAgo, toggleVote, YOGYA } from './src/data';
 
 const C = { ink: '#111827', txt: '#374151', mute: '#6b7280', line: '#e5e7eb', bg: '#f6f7f9', card: '#fff', acc: '#f5b301', accInk: '#1f1600', red: '#dc2626' };
 type Tab = 'peta' | 'daftar' | 'saya';
@@ -18,7 +18,8 @@ function Main() {
   const inset = useSafeAreaInsets();
   const [ready, setReady] = React.useState(false);
   const [reports, setReports] = React.useState<Report[]>([]);
-  const [voted, setVoted] = React.useState<string[]>([]);
+  const [loading, setLoading] = React.useState(false);
+  const [offline, setOffline] = React.useState(false);
   const [tab, setTab] = React.useState<Tab>('peta');
   const [detail, setDetail] = React.useState<string | null>(null);
   const [composing, setComposing] = React.useState(false);
@@ -26,10 +27,17 @@ function Main() {
   const [toast, setToast] = React.useState('');
 
   React.useEffect(() => {
-    load().then(s => { if (s) { setReports(s.reports); setVoted(s.voted); } else setReports(seedReports()); setReady(true); });
+    cachedReports().then(c => { if (c) { setReports(c); setReady(true); } refresh().finally(() => setReady(true)); });
     locate(false);
+    const sub = AppState.addEventListener('change', s => { if (s === 'active') refresh(); });
+    return () => sub.remove();
   }, []);
-  React.useEffect(() => { if (ready) save({ reports, voted }); }, [ready, reports, voted]);
+  async function refresh() {
+    setLoading(true);
+    try { setReports(await fetchReports()); setOffline(false); }
+    catch { setOffline(true); }
+    finally { setLoading(false); }
+  }
   React.useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { if (composing) { setComposing(false); return true; } if (detail) { setDetail(null); return true; } return false; });
     return () => sub.remove();
@@ -45,13 +53,20 @@ function Main() {
     } catch { return null; }
   }
   const flash = (m: string, ms = 2600) => { setToast(m); setTimeout(() => setToast(''), ms); };
-  function vote(id: string) {
-    if (voted.includes(id)) { setVoted(v => v.filter(x => x !== id)); setReports(rs => rs.map(r => r.id === id ? { ...r, votes: r.votes - 1 } : r)); return; }
-    setVoted(v => [...v, id]); setReports(rs => rs.map(r => r.id === id ? { ...r, votes: r.votes + 1 } : r));
-    if (Platform.OS !== 'web') Vibration.vibrate(30);
-    flash('Dukunganmu tercatat. Laporan ini makin diprioritaskan.');
+  const patch = (r: Report) => setReports(rs => rs.map(x => x.id === r.id ? r : x));
+  async function vote(id: string) {
+    const cur = reports.find(r => r.id === id); if (!cur) return;
+    patch({ ...cur, voted: !cur.voted, votes: cur.votes + (cur.voted ? -1 : 1) });
+    if (!cur.voted) { if (Platform.OS !== 'web') Vibration.vibrate(30); flash('Dukunganmu tercatat. Laporan ini makin diprioritaskan.'); }
+    try { patch(await toggleVote(id)); } catch (e: any) { patch(cur); flash(e.message || 'Gagal menyimpan dukungan'); }
   }
-  function submit(r: Report) { setReports(rs => [r, ...rs]); setComposing(false); setTab('saya'); setDetail(r.id); flash('Laporan terkirim. Terima kasih sudah peduli!'); }
+  async function submit(n: NewReport) {
+    const r = await createReport(n);
+    setReports(rs => [r, ...rs]); setComposing(false); setTab('saya'); setDetail(r.id); flash('Laporan terkirim dan sudah tampil di peta. Terima kasih!');
+  }
+  async function remove(id: string) {
+    try { await deleteReport(id); setReports(rs => rs.filter(r => r.id !== id)); setDetail(null); flash('Laporan dihapus.'); } catch (e: any) { flash(e.message || 'Gagal menghapus'); }
+  }
 
   if (!ready) return <View style={[st.fill, st.center]}><ActivityIndicator color={C.ink} /></View>;
   const sel = reports.find(r => r.id === detail);
@@ -62,9 +77,9 @@ function Main() {
     <View style={[st.fill, { backgroundColor: C.bg }, Platform.OS === 'web' && st.webFrame]}>
       <StatusBar style="dark" />
       <View style={st.fill}>
-        {tab === 'peta' && <MapTab reports={reports} me={me} origin={origin} onOpen={setDetail} onLocate={() => locate(true).then(c => !c && flash('Izin lokasi ditolak. Peta memakai pusat Kota Yogyakarta.'))} inset={inset.top} />}
-        {tab === 'daftar' && <ListTab reports={reports} origin={origin} voted={voted} onOpen={setDetail} onVote={vote} inset={inset.top} />}
-        {tab === 'saya' && <MineTab reports={reports} voted={voted} onOpen={setDetail} onNew={() => setComposing(true)} inset={inset.top} />}
+        {tab === 'peta' && <MapTab reports={reports} loading={loading} offline={offline} onNew={() => setComposing(true)} me={me} origin={origin} onOpen={setDetail} onLocate={() => locate(true).then(c => !c && flash('Izin lokasi ditolak. Peta memakai pusat Kota Yogyakarta.'))} inset={inset.top} />}
+        {tab === 'daftar' && <ListTab reports={reports} origin={origin} loading={loading} onRefresh={refresh} onOpen={setDetail} onVote={vote} inset={inset.top} />}
+        {tab === 'saya' && <MineTab reports={reports} onOpen={setDetail} onNew={() => setComposing(true)} inset={inset.top} />}
       </View>
       <View style={[st.tabbar, { paddingBottom: Math.max(inset.bottom, 8) }]}>
         <TabBtn label="Peta" icon="🗺️" on={tab === 'peta'} onPress={() => setTab('peta')} />
@@ -73,9 +88,9 @@ function Main() {
           <Text style={st.fabT}>＋</Text>
         </Pressable>
         <TabBtn label="Saya" icon="🙋" on={tab === 'saya'} onPress={() => setTab('saya')} />
-        <TabBtn label="Info" icon="ℹ️" on={false} onPress={() => flash('Aplikasi contoh untuk portofolio. Laporan tersimpan di perangkat ini dan belum dikirim ke instansi mana pun.', 5000)} />
+        <TabBtn label="Info" icon="ℹ️" on={false} onPress={() => flash('Laporan bersifat publik dan bisa dilihat semua pengguna. Lapor Jalan adalah inisiatif warga, bukan kanal resmi pemerintah.', 5500)} />
       </View>
-      {sel && <Detail r={sel} origin={origin} voted={voted.includes(sel.id)} onVote={() => vote(sel.id)} onClose={() => setDetail(null)} inset={inset} />}
+      {sel && <Detail r={sel} origin={origin} onVote={() => vote(sel.id)} onDelete={() => remove(sel.id)} onClose={() => setDetail(null)} inset={inset} />}
       {composing && <Compose me={me} locate={locate} onCancel={() => setComposing(false)} onSubmit={submit} inset={inset} />}
       {!!toast && <View pointerEvents="none" style={[st.toast, { bottom: 96 + inset.bottom }]}><Text style={st.toastT}>{toast}</Text></View>}
     </View>
@@ -106,13 +121,14 @@ function StatusPill({ s }: { s: Status }) {
 
 function Thumb({ r, size = 64 }: { r: Report; size?: number }) {
   const c = CATEGORIES[r.category];
-  return r.photo
-    ? <Image source={{ uri: r.photo }} style={{ width: size, height: size, borderRadius: 14 }} accessibilityIgnoresInvertColors />
+  const uri = photoUrl(r);
+  return uri
+    ? <Image source={{ uri }} style={{ width: size, height: size, borderRadius: 14, backgroundColor: c.color + '22' }} accessibilityIgnoresInvertColors />
     : <View style={{ width: size, height: size, borderRadius: 14, backgroundColor: c.color + '22', alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: size * .42 }}>{c.icon}</Text></View>;
 }
 
 /* ---------------- Peta ---------------- */
-function MapTab({ reports, me, origin, onOpen, onLocate, inset }: { reports: Report[]; me: Coord | null; origin: Coord; onOpen: (id: string) => void; onLocate: () => void; inset: number }) {
+function MapTab({ reports, loading, offline, onNew, me, origin, onOpen, onLocate, inset }: { reports: Report[]; loading: boolean; offline: boolean; onNew: () => void; me: Coord | null; origin: Coord; onOpen: (id: string) => void; onLocate: () => void; inset: number }) {
   const [cat, setCat] = React.useState<CategoryId | 'semua'>('semua');
   const [sel, setSel] = React.useState<string | null>(null);
   const [center, setCenter] = React.useState<Coord>(origin);
@@ -124,7 +140,7 @@ function MapTab({ reports, me, origin, onOpen, onLocate, inset }: { reports: Rep
       <ReportMap reports={list} center={center} zoom={13} me={me} selectedId={sel} onSelect={id => { setSel(id); const r = reports.find(x => x.id === id); if (r) setCenter(r.coord); }} />
       <View style={[st.mapTop, { paddingTop: inset + 10 }]} pointerEvents="box-none">
         <View style={st.brandRow}>
-          <View style={st.brand}><Text style={st.brandMark}>⚠</Text><View><Text style={st.brandT}>Lapor Jalan</Text><Text style={st.brandS}>{open} laporan aktif di sekitar Yogyakarta</Text></View></View>
+          <View style={st.brand}><Text style={st.brandMark}>⚠</Text><View><Text style={st.brandT}>Lapor Jalan</Text><Text style={st.brandS}>{loading && !reports.length ? 'Memuat laporan…' : offline ? 'Offline · menampilkan data terakhir' : `${open} laporan aktif`}</Text></View></View>
           <Pressable onPress={() => { onLocate(); if (me) setCenter({ ...me }); }} style={st.round} accessibilityLabel="Ke lokasiku"><Text style={{ fontSize: 18 }}>🎯</Text></Pressable>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
@@ -132,6 +148,12 @@ function MapTab({ reports, me, origin, onOpen, onLocate, inset }: { reports: Rep
           {(Object.keys(CATEGORIES) as CategoryId[]).map(k => <Chip key={k} label={`${CATEGORIES[k].icon} ${CATEGORIES[k].label}`} on={cat === k} color={CATEGORIES[k].color} onPress={() => setCat(k)} />)}
         </ScrollView>
       </View>
+      {!cur && !loading && !reports.length && (
+        <Pressable onPress={onNew} style={st.peek} accessibilityRole="button">
+          <Text style={{ fontSize: 30 }}>📸</Text>
+          <View style={{ flex: 1, gap: 2 }}><Text style={st.cardT}>Belum ada laporan di sini</Text><Text style={st.meta}>Jadilah yang pertama melaporkan jalan rusak atau lampu mati di sekitarmu.</Text></View>
+        </Pressable>
+      )}
       {cur && (
         <Pressable onPress={() => onOpen(cur.id)} style={st.peek} accessibilityRole="button" accessibilityLabel={`Buka laporan ${cur.title}`}>
           <Thumb r={cur} size={72} />
@@ -148,14 +170,14 @@ function MapTab({ reports, me, origin, onOpen, onLocate, inset }: { reports: Rep
 }
 
 /* ---------------- Daftar ---------------- */
-function ListTab({ reports, origin, voted, onOpen, onVote, inset }: { reports: Report[]; origin: Coord; voted: string[]; onOpen: (id: string) => void; onVote: (id: string) => void; inset: number }) {
+function ListTab({ reports, origin, loading, onRefresh, onOpen, onVote, inset }: { reports: Report[]; origin: Coord; loading: boolean; onRefresh: () => void; onOpen: (id: string) => void; onVote: (id: string) => void; inset: number }) {
   const [sort, setSort] = React.useState<'dekat' | 'baru' | 'dukungan'>('dekat');
   const [st8, setSt8] = React.useState<Status | 'aktif' | 'semua'>('aktif');
   const [q, setQ] = React.useState('');
   let list = reports.filter(r => (st8 === 'semua' || (st8 === 'aktif' ? r.status !== 'selesai' : r.status === st8)) && (!q || (r.title + r.address + CATEGORIES[r.category].label).toLowerCase().includes(q.toLowerCase())));
   list = [...list].sort((a, b) => sort === 'dekat' ? distanceKm(origin, a.coord) - distanceKm(origin, b.coord) : sort === 'baru' ? b.createdAt.localeCompare(a.createdAt) : b.votes - a.votes);
   return (
-    <ScrollView style={st.fill} contentContainerStyle={{ paddingTop: inset + 16, paddingBottom: 30 }} keyboardShouldPersistTaps="handled">
+    <ScrollView style={st.fill} contentContainerStyle={{ paddingTop: inset + 16, paddingBottom: 30 }} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={loading} onRefresh={onRefresh} />}>
       <View style={st.pad}>
         <Text style={st.h1}>Laporan warga</Text>
         <Text style={st.sub}>Dukung laporan yang juga kamu alami supaya lebih cepat ditangani.</Text>
@@ -179,20 +201,20 @@ function ListTab({ reports, origin, voted, onOpen, onVote, inset }: { reports: R
               <Text style={st.meta} numberOfLines={1}>{fmtDist(distanceKm(origin, r.coord))} · {r.address}</Text>
               <Text style={st.meta}>{timeAgo(r.createdAt)}</Text>
             </View>
-            <Pressable onPress={() => onVote(r.id)} style={[st.vote, voted.includes(r.id) && st.voteOn]} accessibilityLabel={`Dukung laporan, ${r.votes} dukungan`} hitSlop={6}>
-              <Text style={{ fontSize: 16 }}>▲</Text><Text style={[st.voteN, voted.includes(r.id) && { color: C.accInk }]}>{r.votes}</Text>
+            <Pressable onPress={() => onVote(r.id)} style={[st.vote, r.voted && st.voteOn]} accessibilityLabel={`Dukung laporan, ${r.votes} dukungan`} hitSlop={6}>
+              <Text style={{ fontSize: 16 }}>▲</Text><Text style={[st.voteN, r.voted && { color: C.accInk }]}>{r.votes}</Text>
             </Pressable>
           </Pressable>
         ))}
-        {!list.length && <Text style={[st.sub, { textAlign: 'center', marginTop: 40 }]}>Tidak ada laporan yang cocok.</Text>}
+        {!list.length && <Text style={[st.sub, { textAlign: 'center', marginTop: 40 }]}>{reports.length ? 'Tidak ada laporan yang cocok.' : loading ? 'Memuat laporan…' : 'Belum ada laporan. Tekan tombol ＋ untuk membuat laporan pertama.'}</Text>}
       </View>
     </ScrollView>
   );
 }
 
 /* ---------------- Saya ---------------- */
-function MineTab({ reports, voted, onOpen, onNew, inset }: { reports: Report[]; voted: string[]; onOpen: (id: string) => void; onNew: () => void; inset: number }) {
-  const mine = reports.filter(r => r.mine), sup = reports.filter(r => voted.includes(r.id));
+function MineTab({ reports, onOpen, onNew, inset }: { reports: Report[]; onOpen: (id: string) => void; onNew: () => void; inset: number }) {
+  const mine = reports.filter(r => r.mine), sup = reports.filter(r => r.voted && !r.mine);
   const done = reports.filter(r => r.status === 'selesai').length;
   return (
     <ScrollView style={st.fill} contentContainerStyle={{ paddingTop: inset + 16, paddingBottom: 30 }}>
@@ -218,7 +240,8 @@ const Row = ({ r, onOpen }: { r: Report; onOpen: (id: string) => void }) => (
 );
 
 /* ---------------- Detail ---------------- */
-function Detail({ r, origin, voted, onVote, onClose, inset }: { r: Report; origin: Coord; voted: boolean; onVote: () => void; onClose: () => void; inset: { top: number; bottom: number } }) {
+function Detail({ r, origin, onVote, onDelete, onClose, inset }: { r: Report; origin: Coord; onVote: () => void; onDelete: () => void; onClose: () => void; inset: { top: number; bottom: number } }) {
+  const voted = r.voted, photo = photoUrl(r);
   const y = React.useRef(new Animated.Value(40)).current, o = React.useRef(new Animated.Value(0)).current;
   React.useEffect(() => { Animated.parallel([Animated.timing(y, { toValue: 0, duration: 260, useNativeDriver: Platform.OS !== 'web' }), Animated.timing(o, { toValue: 1, duration: 200, useNativeDriver: Platform.OS !== 'web' })]).start(); }, [r.id]);
   const c = CATEGORIES[r.category];
@@ -230,7 +253,7 @@ function Detail({ r, origin, voted, onVote, onClose, inset }: { r: Report; origi
     <Animated.View style={[st.sheet, { opacity: o, transform: [{ translateY: y }] }]}>
       <ScrollView contentContainerStyle={{ paddingBottom: inset.bottom + 110 }}>
         <View style={{ height: 230 }}>
-          {r.photo ? <Image source={{ uri: r.photo }} style={st.fill} resizeMode="cover" /> : <ReportMap reports={[r]} center={r.coord} zoom={16} selectedId={r.id} />}
+          {photo ? <Image source={{ uri: photo }} style={st.fill} resizeMode="cover" /> : <ReportMap reports={[r]} center={r.coord} zoom={16} selectedId={r.id} />}
           <Pressable onPress={onClose} style={[st.round, { position: 'absolute', top: inset.top + 10, left: 16 }]} accessibilityLabel="Kembali"><Text style={{ fontSize: 18 }}>←</Text></Pressable>
         </View>
         <View style={[st.pad, { gap: 10, paddingTop: 18 }]}>
@@ -246,7 +269,7 @@ function Detail({ r, origin, voted, onVote, onClose, inset }: { r: Report; origi
             <Fact k="Dilaporkan" v={timeAgo(r.createdAt)} />
             <Fact k="Dukungan" v={`${r.votes} warga`} />
           </View>
-          {r.photo && <View style={st.miniMap}><ReportMap reports={[r]} center={r.coord} zoom={16} selectedId={r.id} /></View>}
+          {photo && <View style={st.miniMap}><ReportMap reports={[r]} center={r.coord} zoom={16} selectedId={r.id} /></View>}
           <Text style={st.h2}>Perkembangan</Text>
           {(['baru', 'diverifikasi', 'diproses', 'selesai'] as Status[]).map((s, i) => {
             const h = r.history.find(x => x.status === s), on = !!h;
@@ -257,6 +280,7 @@ function Detail({ r, origin, voted, onVote, onClose, inset }: { r: Report; origi
               </View>
             );
           })}
+          {r.mine && <Pressable onPress={() => { if (Platform.OS === 'web') { if ((globalThis as any).confirm?.('Hapus laporan ini?')) onDelete(); } else Alert.alert('Hapus laporan?', 'Laporan dan fotonya akan dihapus permanen.', [{ text: 'Batal', style: 'cancel' }, { text: 'Hapus', style: 'destructive', onPress: onDelete }]); }} style={{ alignSelf: 'flex-start', marginTop: 8 }}><Text style={[st.meta, { color: C.red, textDecorationLine: 'underline' }]}>Hapus laporanku</Text></Pressable>}
         </View>
       </ScrollView>
       <View style={[st.actions, { paddingBottom: Math.max(inset.bottom, 12) }]}>
@@ -271,7 +295,9 @@ function Detail({ r, origin, voted, onVote, onClose, inset }: { r: Report; origi
 const Fact = ({ k, v, danger }: { k: string; v: string; danger?: boolean }) => <View style={st.fact}><Text style={st.meta}>{k}</Text><Text style={[st.cardT, danger && { color: C.red }]}>{v}</Text></View>;
 
 /* ---------------- Buat laporan ---------------- */
-function Compose({ me, locate, onCancel, onSubmit, inset }: { me: Coord | null; locate: (ask?: boolean) => Promise<Coord | null>; onCancel: () => void; onSubmit: (r: Report) => void; inset: { top: number; bottom: number } }) {
+function Compose({ me, locate, onCancel, onSubmit, inset }: { me: Coord | null; locate: (ask?: boolean) => Promise<Coord | null>; onCancel: () => void; onSubmit: (r: NewReport) => Promise<void>; inset: { top: number; bottom: number } }) {
+  const [sending, setSending] = React.useState(false);
+  const [sendErr, setSendErr] = React.useState('');
   const [photo, setPhoto] = React.useState<string | undefined>();
   const [cat, setCat] = React.useState<CategoryId | null>(null);
   const [sev, setSev] = React.useState<1 | 2 | 3>(2);
@@ -293,19 +319,25 @@ function Compose({ me, locate, onCancel, onSubmit, inset }: { me: Coord | null; 
   async function pickPhoto(cam: boolean) {
     try {
       if (cam && Platform.OS !== 'web') { const p = await ImagePicker.requestCameraPermissionsAsync(); if (!p.granted) { Alert.alert('Izin kamera dibutuhkan', 'Aktifkan izin kamera di pengaturan, atau pilih foto dari galeri.'); return; } }
-      const opt: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.5, base64: Platform.OS === 'web' };
+      const opt: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.35, base64: true };
       const res = cam ? await ImagePicker.launchCameraAsync(opt) : await ImagePicker.launchImageLibraryAsync(opt);
       if (res.canceled || !res.assets?.length) return;
       const a = res.assets[0];
-      setPhoto(Platform.OS === 'web' && a.base64 ? `data:${a.mimeType || 'image/jpeg'};base64,${a.base64}` : a.uri);
+      if (!a.base64) return;
+      const mime = /png|webp/.test(a.mimeType || '') ? a.mimeType! : 'image/jpeg';
+      if (a.base64.length > 4_600_000) { Alert.alert('Foto terlalu besar', 'Pilih foto lain atau ambil ulang dengan resolusi lebih kecil.'); return; }
+      setPhoto(`data:${mime};base64,${a.base64}`);
     } catch { Alert.alert('Gagal membuka kamera', 'Coba pilih foto dari galeri.'); }
   }
-  const ok = !!cat && title.trim().length >= 5 && !!pos;
-  function send() {
+  const ok = !!cat && title.trim().length >= 5 && !!pos && !sending;
+  async function send() {
     if (!ok || !pos || !cat) return;
-    const now = new Date().toISOString();
-    onSubmit({ id: 'u-' + Date.now().toString(36), title: title.trim(), desc: desc.trim() || 'Tidak ada keterangan tambahan.', category: cat, severity: sev, coord: pos, address: addr.trim() || `${pos.latitude.toFixed(5)}, ${pos.longitude.toFixed(5)}`, photo, createdAt: now, status: 'baru', history: [{ status: 'baru', at: now, note: 'Laporan diterima' }], votes: 1, mine: true });
-    if (Platform.OS !== 'web') Vibration.vibrate([0, 40, 60, 40]);
+    setSending(true); setSendErr('');
+    try {
+      await onSubmit({ title: title.trim(), desc: desc.trim(), category: cat, severity: sev, coord: pos, address: addr.trim(), photo });
+      if (Platform.OS !== 'web') Vibration.vibrate([0, 40, 60, 40]);
+    } catch (e: any) { setSendErr(e.message || 'Gagal mengirim. Periksa koneksi internetmu.'); }
+    finally { setSending(false); }
   }
 
   return (
@@ -351,8 +383,10 @@ function Compose({ me, locate, onCancel, onSubmit, inset }: { me: Coord | null; 
             <Text style={st.label}>5. Seberapa berbahaya?</Text>
             <View style={st.seg}>{([1, 2, 3] as const).map(n => <Pressable key={n} onPress={() => setSev(n)} style={[st.segB, { flex: 1 }, sev === n && st.segOn]}><Text style={[st.segT, sev === n && { color: n === 3 ? C.red : C.ink }]}>{SEVERITY[n]}</Text></Pressable>)}</View>
           </View>
-          <Pressable onPress={send} disabled={!ok} style={[st.btn, !ok && { opacity: .4 }]}><Text style={st.btnT}>Kirim laporan</Text></Pressable>
-          {!ok && <Text style={[st.hint, { textAlign: 'center' }]}>Pilih jenis masalah dan tulis judul minimal 5 huruf.</Text>}
+          <Pressable onPress={send} disabled={!ok} style={[st.btn, !ok && { opacity: .4 }]}>{sending ? <ActivityIndicator color={C.accInk} /> : <Text style={st.btnT}>Kirim laporan</Text>}</Pressable>
+          {!!sendErr && <Text style={[st.hint, { textAlign: 'center', color: C.red }]}>{sendErr}</Text>}
+          <Text style={[st.hint, { textAlign: 'center' }]}>Laporan bersifat publik. Jangan menampilkan wajah atau pelat nomor orang lain di foto.</Text>
+          {!ok && !sending && <Text style={[st.hint, { textAlign: 'center' }]}>Pilih jenis masalah dan tulis judul minimal 5 huruf.</Text>}
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

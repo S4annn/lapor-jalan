@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type Coord = { latitude: number; longitude: number };
@@ -12,12 +13,13 @@ export type Report = {
   severity: 1 | 2 | 3;
   coord: Coord;
   address: string;
-  photo?: string;
+  hasPhoto: boolean;
   createdAt: string;
   status: Status;
   history: { status: Status; at: string; note: string }[];
   votes: number;
-  mine?: boolean;
+  voted: boolean;
+  mine: boolean;
 };
 
 export const CATEGORIES: Record<CategoryId, { label: string; icon: string; color: string }> = {
@@ -41,46 +43,6 @@ export const SEVERITY = { 1: 'Ringan', 2: 'Sedang', 3: 'Berbahaya' } as const;
 
 export const YOGYA: Coord = { latitude: -7.7829, longitude: 110.3671 };
 
-const daysAgo = (d: number, h = 9) => {
-  const t = new Date();
-  t.setDate(t.getDate() - d);
-  t.setHours(h, (d * 17) % 60, 0, 0);
-  return t.toISOString();
-};
-
-type Seed = [string, string, CategoryId, 1 | 2 | 3, number, number, string, Status, number, number];
-const SEEDS: Seed[] = [
-  ['Lubang besar di tengah jalan', 'Lubang sekitar 60 cm, tergenang saat hujan dan sulit terlihat malam hari. Sudah ada pengendara motor yang terjatuh.', 'jalan', 3, -7.7612, 110.3801, 'Jl. Kaliurang Km 5, Sleman', 'diproses', 48, 6],
-  ['Tiga lampu jalan mati berturut-turut', 'Ruas jalan gelap total setelah magrib, rawan untuk pejalan kaki.', 'lampu', 2, -7.7765, 110.3889, 'Jl. Gejayan, Condongcatur', 'diverifikasi', 31, 3],
-  ['Tumpukan sampah di pinggir sungai', 'Sampah rumah tangga dibuang di bantaran, mulai bau dan menutupi jalan setapak.', 'sampah', 2, -7.8012, 110.3712, 'Bantaran Kali Code, Jetis', 'baru', 22, 1],
-  ['Saluran air meluap saat hujan', 'Air menggenangi jalan sampai 20 cm setiap hujan deras karena gorong-gorong tersumbat.', 'drainase', 2, -7.7956, 110.3527, 'Jl. HOS Cokroaminoto, Wirobrajan', 'diproses', 27, 9],
-  ['Dahan pohon patah menggantung', 'Dahan besar patah dan menggantung di atas jalur sepeda.', 'pohon', 3, -7.8051, 110.3642, 'Alun-alun Utara', 'selesai', 19, 14],
-  ['Rambu dilarang parkir roboh', 'Rambu roboh sejak pekan lalu, banyak kendaraan parkir sembarangan.', 'rambu', 1, -7.7889, 110.3655, 'Jl. Mangkubumi', 'diverifikasi', 9, 4],
-  ['Aspal ambles di depan sekolah', 'Permukaan jalan turun sekitar 10 cm, berbahaya saat jam antar-jemput anak sekolah.', 'jalan', 3, -7.8203, 110.3889, 'Jl. Parangtritis, Mantrijeron', 'baru', 14, 0],
-  ['Lampu lalu lintas mati', 'Lampu merah di perempatan tidak menyala, arus kendaraan semrawut.', 'rambu', 3, -7.7831, 110.4012, 'Perempatan Jl. Solo, Demangan', 'selesai', 56, 20],
-  ['Trotoar rusak dan berlubang', 'Paving trotoar lepas di beberapa titik, menyulitkan pengguna kursi roda.', 'jalan', 1, -7.7928, 110.3655, 'Jl. Malioboro bagian utara', 'diverifikasi', 12, 5],
-  ['Gorong-gorong tanpa penutup', 'Lubang gorong-gorong terbuka tanpa penutup di tepi jalan.', 'drainase', 3, -7.7701, 110.4105, 'Jl. Babarsari', 'baru', 17, 2],
-];
-
-function timeline(status: Status, created: string, d: number): Report['history'] {
-  const order: Status[] = ['baru', 'diverifikasi', 'diproses', 'selesai'];
-  const notes: Record<Status, string> = {
-    baru: 'Laporan diterima',
-    diverifikasi: 'Petugas memastikan lokasi dan foto',
-    diproses: 'Diteruskan ke dinas terkait dan mulai dikerjakan',
-    selesai: 'Perbaikan selesai',
-  };
-  const n = order.indexOf(status);
-  return order.slice(0, n + 1).map((s, i) => ({ status: s, at: i === 0 ? created : daysAgo(Math.max(0, d - i * Math.ceil(d / 4 + 1)), 10 + i), note: notes[s] }));
-}
-
-export function seedReports(): Report[] {
-  return SEEDS.map(([title, desc, category, severity, lat, lng, address, status, votes, d], i) => {
-    const createdAt = daysAgo(d, 8 + (i % 8));
-    return { id: 'seed-' + i, title, desc, category, severity, coord: { latitude: lat, longitude: lng }, address, createdAt, status, history: timeline(status, createdAt, d), votes };
-  });
-}
-
 export function distanceKm(a: Coord, b: Coord) {
   const R = 6371, toRad = (x: number) => (x * Math.PI) / 180;
   const dLat = toRad(b.latitude - a.latitude), dLng = toRad(b.longitude - a.longitude);
@@ -97,11 +59,42 @@ export function timeAgo(iso: string) {
   return d < 30 ? `${d} hari lalu` : new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
 }
 
-const KEY = 'laporjalan:v1';
-export type Saved = { reports: Report[]; voted: string[] };
-export async function load(): Promise<Saved | null> {
-  try { const raw = await AsyncStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+/* ---------- server (Netlify Functions) ---------- */
+export const API = Platform.OS === 'web' ? '' : 'https://lapor-jalan.netlify.app';
+export const photoUrl = (r: Report) => (r.hasPhoto ? `${API}/api/photo/${r.id}` : undefined);
+
+let deviceId: string | null = null;
+export async function getDevice() {
+  if (deviceId) return deviceId;
+  try { deviceId = await AsyncStorage.getItem('laporjalan:device'); } catch {}
+  if (!deviceId) { deviceId = 'd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); try { await AsyncStorage.setItem('laporjalan:device', deviceId); } catch {} }
+  return deviceId;
 }
-export async function save(s: Saved) {
-  try { await AsyncStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(API + path, { ...init, headers: { 'content-type': 'application/json', ...(init?.headers || {}) } });
+  let data: any = null; try { data = await res.json(); } catch {}
+  if (!res.ok) throw new Error(data?.error || 'Tidak bisa terhubung ke server');
+  return data as T;
+}
+export async function fetchReports(): Promise<Report[]> {
+  const d = await getDevice();
+  const { reports } = await call<{ reports: Report[] }>(`/api/reports?device=${d}`);
+  try { await AsyncStorage.setItem('laporjalan:cache', JSON.stringify(reports)); } catch {}
+  return reports;
+}
+export async function cachedReports(): Promise<Report[] | null> {
+  try { const raw = await AsyncStorage.getItem('laporjalan:cache'); return raw ? JSON.parse(raw) : null; } catch { return null; }
+}
+export type NewReport = Pick<Report, 'title' | 'desc' | 'category' | 'severity' | 'coord' | 'address'> & { photo?: string };
+export async function createReport(r: NewReport): Promise<Report> {
+  const device = await getDevice();
+  return (await call<{ report: Report }>('/api/reports', { method: 'POST', body: JSON.stringify({ ...r, device }) })).report;
+}
+export async function toggleVote(id: string): Promise<Report> {
+  const device = await getDevice();
+  return (await call<{ report: Report }>(`/api/reports/${id}/vote`, { method: 'POST', body: JSON.stringify({ device }) })).report;
+}
+export async function deleteReport(id: string) {
+  const device = await getDevice();
+  await call(`/api/reports/${id}?device=${device}`, { method: 'DELETE' });
 }

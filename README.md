@@ -1,10 +1,10 @@
 # Lapor Jalan
 
-Aplikasi mobile untuk melaporkan masalah di jalan sekitar: jalan berlubang, lampu jalan mati, sampah liar, saluran tersumbat, pohon tumbang, dan rambu rusak. Warga memotret masalah, lokasi GPS terisi otomatis, laporan muncul di peta, dan warga lain bisa ikut mendukung supaya laporan lebih diprioritaskan.
+Aplikasi mobile untuk melaporkan masalah di jalan sekitar: jalan berlubang, lampu jalan mati, sampah liar, saluran tersumbat, pohon tumbang, dan rambu rusak. Warga memotret masalah, lokasi GPS terisi otomatis, laporan langsung muncul di peta semua pengguna, dan warga lain bisa ikut mendukung supaya laporan lebih diprioritaskan.
 
 Dibuat dengan **React Native (Expo)**, jadi berjalan di **Android, iOS, dan web**.
 
-> Proyek portofolio. Laporan contoh di sekitar Yogyakarta bersifat fiktif, dan laporan baru disimpan di perangkat pengguna (belum terhubung ke server atau instansi mana pun).
+> Lapor Jalan adalah inisiatif warga, bukan kanal resmi pemerintah. Laporan bersifat publik.
 
 ## Fitur
 
@@ -24,7 +24,9 @@ Dibuat dengan **React Native (Expo)**, jadi berjalan di **Android, iOS, dan web*
 | Kamera dan galeri | `expo-image-picker` |
 | Lokasi | `expo-location` (GPS dan alamat otomatis di Android/iOS) |
 | Peta | `react-native-maps` di HP, Leaflet + OpenStreetMap di web (file `ReportMap.web.tsx`) |
-| Penyimpanan | `@react-native-async-storage/async-storage` |
+| Server | Netlify Functions (`netlify/functions/api.mts`) |
+| Database & foto | Netlify Blobs |
+| Penyimpanan lokal | AsyncStorage untuk ID perangkat dan cache offline |
 | Web | `react-native-web`, di-deploy ke Netlify |
 
 Komponen peta dipisah per platform (`ReportMap.tsx` dan `ReportMap.web.tsx`). Metro otomatis memilih file `.web.tsx` saat build web, jadi kode layar lainnya sama persis untuk semua platform.
@@ -43,12 +45,38 @@ Build versi web:
 npx expo export -p web   # hasil di folder dist/
 ```
 
+## API
+
+| Metode | Alamat | Fungsi |
+|---|---|---|
+| GET | `/api/reports?device=ID` | Daftar laporan (beserta status dukungan perangkat) |
+| POST | `/api/reports` | Buat laporan (judul, kategori, lokasi, foto base64) |
+| POST | `/api/reports/:id/vote` | Dukung atau batalkan dukungan |
+| DELETE | `/api/reports/:id?device=ID` | Hapus laporan milik sendiri |
+| GET | `/api/photo/:id` | Foto laporan |
+| PATCH | `/api/reports/:id` | **Admin:** ubah status atau sembunyikan laporan |
+
+Pengamanan dasar: validasi isi, lokasi harus di Indonesia, batas 15 laporan per perangkat per hari, dan ukuran foto maksimal 3,5 MB.
+
+### Moderasi (admin)
+
+Atur variabel lingkungan `ADMIN_TOKEN` di Netlify (**Project configuration → Environment variables**), lalu:
+
+```bash
+# ubah status laporan
+curl -X PATCH https://lapor-jalan.netlify.app/api/reports/ID_LAPORAN \
+  -H "x-admin-token: TOKEN_KAMU" -H "content-type: application/json" \
+  -d '{"status":"diproses","note":"Sudah diteruskan ke DPUPKP"}'
+
+# sembunyikan laporan yang tidak pantas
+curl -X PATCH https://lapor-jalan.netlify.app/api/reports/ID_LAPORAN \
+  -H "x-admin-token: TOKEN_KAMU" -H "content-type: application/json" -d '{"hidden":true}'
+```
+
+Aplikasi HP memanggil server di `https://lapor-jalan.netlify.app` (lihat `API` di `src/data.ts`). Ganti alamat itu kalau nama situs Netlify-nya berbeda.
+
 ## Pengembangan berikutnya
 
-- Backend (misalnya Supabase) supaya laporan tersinkron antar pengguna
+- Panel admin berbasis web untuk petugas
 - Notifikasi saat status laporan berubah
-- Panel admin untuk petugas yang memverifikasi laporan
-
----
-
-Dibuat oleh [Sandy Teuku Pranata](https://sandyytp-portofolio.my.id).
+- Kompresi foto di perangkat sebelum diunggah
