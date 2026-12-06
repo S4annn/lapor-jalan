@@ -33,7 +33,7 @@ function Logo({ size = 30 }: { size?: number }) {
   return (
     <View style={{ width: size * 1.42, height: size * 1.42, alignItems: 'center', justifyContent: 'center' }}>
       <View style={{ position: 'absolute', width: size, height: size, backgroundColor: C.yellow, borderRadius: 4, transform: [{ rotate: '45deg' }] }} />
-      <Icon name="jalan" size={size * .62} color={C.asphalt} width={2.4} />
+      <View style={{ zIndex: 2 }}><Icon name="jalan" size={size * .62} color={C.asphalt} width={2.4} /></View>
     </View>
   );
 }
@@ -307,7 +307,7 @@ function InfoTab({ inset }: { inset: number }) {
       <Header inset={inset} kicker="Tentang" title="Jalan yang aman dimulai dari laporan warga" />
       <View style={[st.pad, { gap: 26, marginTop: 22 }]}>
         <View><Label>Cara kerja</Label>{steps.map(([t, d], i) => (
-          <View key={t} style={st.infoStep}><View style={st.num}><View style={st.numDia} /><Text style={st.numT}>{i + 1}</Text></View><View style={{ flex: 1 }}><Text style={st.cardT}>{t}</Text><Text style={[st.body, { color: C.mute }]}>{d}</Text></View></View>))}
+          <View key={t} style={st.infoStep}><View style={st.num}><View style={st.numDia} /><Text style={[st.numT, { zIndex: 2 }]}>{i + 1}</Text></View><View style={{ flex: 1 }}><Text style={st.cardT}>{t}</Text><Text style={[st.body, { color: C.mute }]}>{d}</Text></View></View>))}
         </View>
         <View><Label>Arti warna rambu di peta</Label>
           {([[{ severity: 2, status: 'baru' }, 'Kuning', 'Masalah ringan atau sedang'], [{ severity: 3, status: 'baru' }, 'Merah', 'Berbahaya bagi pengguna jalan'], [{ severity: 2, status: 'selesai' }, 'Abu-abu', 'Sudah selesai diperbaiki']] as const).map(([r, t, d]) => (
@@ -485,7 +485,7 @@ function Compose({ me, locate, onCancel, onSubmit, inset }: { me: Coord | null; 
   );
 }
 function Step({ n, t }: { n: number; t: string }) {
-  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 }}><View style={st.num}><View style={st.numDia} /><Text style={st.numT}>{n}</Text></View><Text style={st.stepH}>{t.toUpperCase()}</Text></View>;
+  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 }}><View style={st.num}><View style={st.numDia} /><Text style={[st.numT, { zIndex: 2 }]}>{n}</Text></View><Text style={st.stepH}>{t.toUpperCase()}</Text></View>;
 }
 
 const shadow = Platform.select({ web: { boxShadow: '0 8px 24px rgba(23,24,26,.22)' } as object, default: { shadowColor: '#000', shadowOpacity: .2, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 7 } });
